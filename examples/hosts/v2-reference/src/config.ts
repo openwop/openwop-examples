@@ -212,6 +212,12 @@ export interface HostConfig {
    * intended value, exactly as the `saml` lane trusts `urn:openwop:conformance:idp`.
    */
   readonly oidcIssuerUrl: string | null;
+  /**
+   * RFC 0200 §A.4 — `OPENWOP_AUTH_OIDC_ONLY=1` advertises the `oidc` lane alone and
+   * refuses every other credential, so the MCP mount REQUIRES OAuth-lane authentication
+   * (the premise of `0200.mcp-mount-prm`). It needs `OPENWOP_OIDC_ISSUER_URL`.
+   */
+  readonly oidcOnly: boolean;
   /** RFC 0200 §D — the audience an ID token's `aud` MUST equal to be admissible on the `oidc` lane. */
   readonly oidcAudience: string;
   /** RFC 0200 §B — an api-key credential holding only `lowScopeScopes`, so the insufficient_scope challenge has a caller that can provoke it. */
@@ -262,7 +268,7 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
   }
   const build = /^(commit|image-digest|artifact-sha256):(.+)$/.exec(env('OPENWOP_HOST_BUILD', 'commit:dev'));
   const validate = env('OPENWOP_DEV_VALIDATE', process.env['NODE_ENV'] === 'production' ? 'off' : 'warn');
-  return {
+  const cfg: HostConfig = {
     host: env('OPENWOP_HOST', '127.0.0.1'),
     port: envInt('OPENWOP_PORT', 3838),
     apiKey: env('OPENWOP_API_KEY', 'openwop-v2-dev-key'),
@@ -309,6 +315,7 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     agentCardSecret: env('OPENWOP_AGENT_CARD_SECRET', 'v2-reference-agent-card-routing-dev-secret'),
     mcpServers: parseMcpServers(env('OPENWOP_MCP_SERVERS', '')),
     oidcIssuerUrl: process.env['OPENWOP_OIDC_ISSUER_URL']?.trim().replace(/\/$/, '') || null,
+    oidcOnly: envBool('OPENWOP_AUTH_OIDC_ONLY', false),
     oidcAudience: env('OPENWOP_OIDC_AUDIENCE', HOST_ID),
     lowScopeApiKey: process.env['OPENWOP_LOW_SCOPE_API_KEY']?.trim() || null,
     lowScopeScopes: env('OPENWOP_LOW_SCOPE_SCOPES', 'runs:read').split(',').map((x) => x.trim()).filter((x) => x.length > 0),
@@ -317,4 +324,6 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     auditCheckpointSeconds: Math.max(1, envInt('OPENWOP_AUDIT_CHECKPOINT_SECONDS', 300)),
     ...overrides,
   };
+  if (cfg.oidcOnly && cfg.oidcIssuerUrl === null) throw new Error('OPENWOP_AUTH_OIDC_ONLY needs OPENWOP_OIDC_ISSUER_URL: an oidc-only host with no issuer admits no credential');
+  return cfg;
 }

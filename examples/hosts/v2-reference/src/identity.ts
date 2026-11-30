@@ -90,6 +90,8 @@ export async function authenticate(host: Host, req: IncomingMessage): Promise<{ 
   if (host.config.oidcIssuerUrl !== null && JWT_SHAPE.test(token)) {
     return { subject: await verifyOidcBearer(host, token), scopes: scopesOfCredential(ALL_SCOPES(), host.config.lowScopeScopes, false) };
   }
+  // RFC 0200 §A.4 (`OPENWOP_AUTH_OIDC_ONLY`): the oidc lane is the only one advertised, so no stored credential opens anything.
+  if (host.config.oidcOnly) throw err('unauthenticated', 'the credential does not verify against any lane trust root');
   const hash = sha256(token);
   const row = host.store.credentialByHash(hash);
   if (row === undefined) throw err('unauthenticated', 'the credential does not verify against any lane trust root');

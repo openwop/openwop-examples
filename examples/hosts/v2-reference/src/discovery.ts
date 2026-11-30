@@ -157,7 +157,10 @@ export function v2Document(host: Host, baseUrl: string): Record<string, unknown>
     // security-defaults.md §Sandbox isolation: the family binds the eight node-pack-sandbox-* invariants; the seam (§8) is how the suite drives them.
     sandbox: record('seam-gated', { isolationModel: SANDBOX_FACET.isolationModel, allowedHostCalls: [...SANDBOX_FACET.allowedHostCalls], memoryLimitBytes: c.sandboxMemoryLimitBytes, wallClockLimitMs: c.sandboxWallClockLimitMs }),
     workspace: record('witnessable-gated', { versioned: false, maxFileBytes: 262_144, maxFiles: 256 }),
-    auth: record('seam-gated', {
+    auth: record('seam-gated', c.oidcOnly && c.oidcIssuerUrl !== null ? {
+      // RFC 0200 §A.4 (`OPENWOP_AUTH_OIDC_ONLY`): the one lane identity.ts admits.
+      lanes: [{ lane: 'oidc', issuers: [c.oidcIssuerUrl], revocation: 'exp-and-recheck', revocationWindowSeconds: 300, minimumAssurance: 'bearer' }],
+    } : {
       lanes: [
         { lane: 'api-key', issuers: [API_KEY_ISSUER], revocation: 'next-request', minimumAssurance: 'bearer' },
         { lane: 'session', issuers: [SESSION_ISSUER], revocation: 'next-request', minimumAssurance: 'bearer' },
