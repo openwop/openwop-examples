@@ -52,6 +52,24 @@ export function mcpClientAdvertised(host: Host): boolean {
 }
 
 type Json = Record<string, unknown>;
+/**
+ * RFC 0207 §D.12 — one outbound MCP request of a run, published on the host bus as
+ * `mcp-exchange` for telemetry.ts to project onto the OTel MCP conventions (only
+ * under `OPENWOP_OTEL_MCP_SEMCONV`). Ids, a method, a revision and an outcome:
+ * never the arguments or the result.
+ */
+export interface McpExchange {
+  readonly runId: string;
+  readonly method: string;
+  readonly toolName?: string;
+  readonly revision: string;
+  readonly serverUrl: string;
+  readonly traceparent: string | null;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly ok: boolean;
+}
+
 interface Answer { readonly ok: true; readonly result: Json }
 interface Failure { readonly ok: false; readonly error: McpClientError }
 
@@ -129,6 +147,16 @@ export function createCtxMcp(host: Host, run: RunRow | null): CtxMcp {
   const runTrace = run !== null ? runTraceContext(run.options_json) : null;
   /** One child span per outbound request, the same one in `_meta` and in the header. */
   const span = (): TraceContext | null => (runTrace !== null ? childOf(runTrace) : null);
+  /** `rpc`, published as an `mcp-exchange` when the operator projects MCP spans. */
+  const call = async (url: string, method: string, params: Json, revision: string, tc: TraceContext | null, extra: Record<string, string> = {}, toolName?: string): Promise<Answer | Failure> => {
+    const startedAt = new Date().toISOString();
+    const a = await rpc(host, url, method, params, revision, { ...extra, ...traceHeaders(tc) });
+    if (run !== null && host.config.otelMcpSemconv) {
+      const ex: McpExchange = { runId: run.run_id, method, ...(toolName !== undefined ? { toolName } : {}), revision, serverUrl: url, traceparent: tc?.traceparent ?? null, startedAt, endedAt: new Date().toISOString(), ok: a.ok && a.result['isError'] !== true };
+      host.bus.emit('mcp-exchange', ex);
+    }
+    return a;
+  };
   return {
     async callTool({ serverId, name, arguments: args }) {
       const url = bound(host, serverId);
@@ -139,7 +167,7 @@ export function createCtxMcp(host: Host, run: RunRow | null): CtxMcp {
       // itself. A pack has no elicitation surface here, so every request is
       // declined; a round past maxRounds is refused and never sent.
       for (let rounds = 0; ; rounds++) {
-        const r = unwrap(await rpc(host, url, 'tools/call', params, revision, { 'Mcp-Name': name, ...traceHeaders(tc) }));
+        const r = unwrap(await call(url, 'tools/call', params, revision, tc, { 'Mcp-Name': name }, name));
         if (r['resultType'] !== 'input_required') return r;
         if (rounds + 1 > MCP_FACET.mrtr.maxRounds) throw new McpClientError('mcp_mrtr_rounds_exceeded', `MRTR round ${rounds + 1} exceeds mcp.mrtr.maxRounds ${MCP_FACET.mrtr.maxRounds}`, { maxRounds: MCP_FACET.mrtr.maxRounds });
         const requests = (r['inputRequests'] ?? {}) as Json;
@@ -152,13 +180,13 @@ export function createCtxMcp(host: Host, run: RunRow | null): CtxMcp {
       const url = bound(host, serverId);
       const revision = await negotiate(host, run, serverId, url);
       const tc = span();
-      return unwrap(await rpc(host, url, 'tools/list', { ...(cursor !== undefined ? { cursor } : {}), _meta: meta(revision, tc) }, revision, traceHeaders(tc)));
+      return unwrap(await call(url, 'tools/list', { ...(cursor !== undefined ? { cursor } : {}), _meta: meta(revision, tc) }, revision, tc));
     },
     async readResource({ serverId, uri }) {
       const url = bound(host, serverId);
       const revision = await negotiate(host, run, serverId, url);
       const tc = span();
-      return unwrap(await rpc(host, url, 'resources/read', { uri, _meta: meta(revision, tc) }, revision, traceHeaders(tc)));
+      return unwrap(await call(url, 'resources/read', { uri, _meta: meta(revision, tc) }, revision, tc));
     },
     async serverHealth({ serverId }) {
       const url = bound(host, serverId);

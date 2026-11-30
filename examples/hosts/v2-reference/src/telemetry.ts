@@ -18,13 +18,25 @@
  * over `fetch`, with no SDK, matching this host's node:http + node:crypto
  * footprint.
  *
+ * RFC 0207 §D.12, under `OPENWOP_OTEL_MCP_SEMCONV`: each outbound MCP request a run
+ * makes (mcp-client.ts `mcp-exchange`) is a CLIENT span on the run's trace, projected
+ * onto the OTel MCP client-span conventions at MCP_SEMCONV_REF: `mcp.method.name`,
+ * `mcp.protocol.version`, `gen_ai.operation.name` and `gen_ai.tool.name` for a
+ * `tools/call`, `server.address`/`server.port`, plus the two version stamps. Never
+ * `mcp.session.id` (2026-07-28 is stateless) and never the opt-in content
+ * attributes `gen_ai.tool.call.arguments` / `.result`.
+ *
  * Off unless the operator sets the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or
  * `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`). Discovery advertises `telemetry` only
  * then, because the family's presence is the claim that the host exports.
  */
 import { createHash } from 'node:crypto';
 import type { AppendedEvent, Host } from './host.js';
+import type { McpExchange } from './mcp-client.js';
 import { parseTraceparent, runTraceContext } from './trace-context.js';
+
+/** The upstream commit the MCP projection follows (reference/reports/mcp-client-span.md there). */
+export const MCP_SEMCONV_REF = 'open-telemetry/semantic-conventions-genai@81b5d438519f868a186bff088d9de24aefdb2f6b';
 
 /** The transports this exporter speaks (`telemetry.otlp.protocols`). */
 export const OTLP_PROTOCOLS = ['http/json'] as const;
@@ -145,9 +157,37 @@ export function startTelemetry(host: Host): () => Promise<void> {
       runStart.delete(runId);
     }
   };
+  const onMcp = (ex: McpExchange): void => {
+    const tp = ex.traceparent !== null ? parseTraceparent(ex.traceparent) : null;
+    const server = new URL(ex.serverUrl);
+    const port = Number(server.port || (server.protocol === 'https:' ? 443 : 80));
+    push({
+      traceId: tp?.traceId ?? runTrace(host, ex.runId).traceId,
+      spanId: tp ? ex.traceparent!.trim().split('-')[2]! : hex(`openwop.mcp:${ex.runId}:${ex.method}:${ex.startedAt}`, 8),
+      parentSpanId: hex(`openwop.run:${ex.runId}`, 8),
+      name: ex.toolName !== undefined ? `${ex.method} ${ex.toolName}` : ex.method,
+      kind: 3,
+      startTimeUnixNano: nanos(ex.startedAt),
+      endTimeUnixNano: nanos(ex.endedAt),
+      attributes: attrs({
+        'openwop.run_id': ex.runId,
+        'mcp.method.name': ex.method,
+        'mcp.protocol.version': ex.revision,
+        'jsonrpc.request.id': '1',
+        ...(ex.toolName !== undefined ? { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': ex.toolName } : {}),
+        'server.address': server.hostname,
+        'server.port': port,
+        'openwop.otel.mcp_mapping_version': '0',
+        'openwop.otel.mcp_semconv_ref': MCP_SEMCONV_REF,
+      }),
+      status: { code: ex.ok ? 1 : 2 },
+    });
+  };
   host.bus.on('event', onEvent);
+  host.bus.on('mcp-exchange', onMcp);
   return async () => {
     host.bus.off('event', onEvent);
+    host.bus.off('mcp-exchange', onMcp);
     if (timer) { clearTimeout(timer); flush(); }
     await Promise.all([...inflight]);
   };

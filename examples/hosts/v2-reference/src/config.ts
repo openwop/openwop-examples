@@ -194,6 +194,12 @@ export interface HostConfig {
    * Off by default: the `data` Part alone has no url to outlive the caller's authorization.
    */
   readonly artifactUrlPart: boolean;
+  /**
+   * RFC 0207 §D.12 — project each outbound MCP request of a run onto the OTel MCP
+   * semantic conventions as an exported span, stamped with the mapping version and
+   * the upstream commit it follows (`OPENWOP_OTEL_MCP_SEMCONV=1`; needs OTLP export).
+   */
+  readonly otelMcpSemconv: boolean;
   /** RFC 0199 — advertise and honour `oauth.credentialInterrupt` (default on when publicBaseUrl is https). */
   readonly oauthCredentialInterrupt: boolean;
   /** An operator relaxation of the egress guard for the OAuth client's own requests (token, metadata, PRM) — recorded as host.relaxations[] when a bundle is cut under it. */
@@ -310,6 +316,7 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     publicBaseUrl: process.env['OPENWOP_PUBLIC_BASE_URL']?.trim() || null,
     minClientVersion: parseMinClientVersion(env('OPENWOP_MIN_CLIENT_VERSION', MIN_CLIENT_VERSION)),
     artifactUrlPart: envBool('OPENWOP_ARTIFACT_URL_PART', false),
+    otelMcpSemconv: envBool('OPENWOP_OTEL_MCP_SEMCONV', false),
     oauthCredentialInterrupt: envBool('OPENWOP_OAUTH_CREDENTIAL_INTERRUPT', true),
     oauthAllowPrivate: envBool('OPENWOP_OAUTH_ALLOW_PRIVATE', false),
     agentCardSecret: env('OPENWOP_AGENT_CARD_SECRET', 'v2-reference-agent-card-routing-dev-secret'),
