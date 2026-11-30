@@ -8,9 +8,10 @@
  * with `Vary: Accept`. An artifact is resolved from the run's OWN log (the
  * `artifact.created` event names it) and the node that produced it, so a
  * fork reads the artifact its own log announced and nothing is stored twice.
- * The body carries one `data` Part (`mediaType: application/json`) and no
- * `url` Part, so there is no pre-signed URL to outlive the caller's
- * authorization (RFC 0205 §A.3).
+ * The body carries one `data` Part (`mediaType: application/json`). With
+ * `OPENWOP_ARTIFACT_URL_PART=1` it also carries a `url` Part naming this same
+ * read, which needs the caller's credential and tenant, so the url never
+ * resolves beyond the caller's authorization (RFC 0205 §A.3).
  *
  * The conversation half (`turnParts`): a turn this host emits carries `parts`
  * only when the installed `@openwop/spec-artifacts` declares the property on
@@ -68,6 +69,13 @@ export function artifactIdFor(nodeId: string): string {
   return `art-${nodeId}`;
 }
 
+/** Where the caller reached this host: the public base when configured, else the request's own origin. */
+function selfBase(ctx: Ctx): string {
+  const configured = ctx.host.config.publicBaseUrl;
+  if (configured) return configured.replace(/\/+$/, '');
+  return `http://${ctx.header('host') ?? `${ctx.host.config.host}:${ctx.host.config.port}`}`;
+}
+
 async function getArtifact(ctx: Ctx): Promise<Reply> {
   const run = loadRun(ctx, ctx.params['runId'] as string);
   const artifactId = ctx.params['artifactId'] as string;
@@ -84,7 +92,10 @@ async function getArtifact(ctx: Ctx): Promise<Reply> {
       artifactId,
       ...(name ? { name } : {}),
       ...(p.summary ? { description: p.summary } : {}),
-      parts: [{ data, mediaType: 'application/json' }],
+      parts: [
+        { data, mediaType: 'application/json' },
+        ...(ctx.host.config.artifactUrlPart ? [{ url: `${selfBase(ctx)}/runs/${encodeURIComponent(ctx.params['runId'] as string)}/artifacts/${encodeURIComponent(artifactId)}`, mediaType: 'application/json' }] : []),
+      ],
       metadata: { openwop: { artifactTypeId: p.artifactType, schemaVersion: 0 } },
     };
     ctx.host.validate('artifact', body, `artifact ${artifactId}`);

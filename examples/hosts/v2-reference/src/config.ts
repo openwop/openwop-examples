@@ -188,6 +188,12 @@ export interface HostConfig {
    * With no floor the host refuses no `OpenWOP-Client-Version`, which is what `0219.no-floor-no-refusal` measures.
    */
   readonly minClientVersion: string | null;
+  /**
+   * RFC 0205 §A.3 — an `application/a2a+json` artifact read also carries a `url`
+   * Part naming the same authenticated, tenant-scoped read (`OPENWOP_ARTIFACT_URL_PART=1`).
+   * Off by default: the `data` Part alone has no url to outlive the caller's authorization.
+   */
+  readonly artifactUrlPart: boolean;
   /** RFC 0199 — advertise and honour `oauth.credentialInterrupt` (default on when publicBaseUrl is https). */
   readonly oauthCredentialInterrupt: boolean;
   /** An operator relaxation of the egress guard for the OAuth client's own requests (token, metadata, PRM) — recorded as host.relaxations[] when a bundle is cut under it. */
@@ -297,6 +303,7 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     mcpStateSecret: env('OPENWOP_MCP_STATE_SECRET', randomBytes(32).toString('hex')),
     publicBaseUrl: process.env['OPENWOP_PUBLIC_BASE_URL']?.trim() || null,
     minClientVersion: parseMinClientVersion(env('OPENWOP_MIN_CLIENT_VERSION', MIN_CLIENT_VERSION)),
+    artifactUrlPart: envBool('OPENWOP_ARTIFACT_URL_PART', false),
     oauthCredentialInterrupt: envBool('OPENWOP_OAUTH_CREDENTIAL_INTERRUPT', true),
     oauthAllowPrivate: envBool('OPENWOP_OAUTH_ALLOW_PRIVATE', false),
     agentCardSecret: env('OPENWOP_AGENT_CARD_SECRET', 'v2-reference-agent-card-routing-dev-secret'),

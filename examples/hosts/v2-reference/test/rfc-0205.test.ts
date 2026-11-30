@@ -59,3 +59,37 @@ describe('runs.md §Conversation — the conformance mock conversation', () => {
     else expect(turn.parts).toBeUndefined();
   });
 });
+
+describe('RFC 0205 §A.3 — OPENWOP_ARTIFACT_URL_PART', () => {
+  const KB = 'test-key-0205-b';
+  let withUrl: RunningHost;
+  let U = '';
+  beforeAll(async () => {
+    withUrl = await startHost({ port: 0, dbPath: ':memory:', apiKey: K, tenantBApiKey: KB, devValidate: 'strict', rateLimitPerMinute: 100_000, artifactUrlPart: true });
+    U = `http://127.0.0.1:${withUrl.port}`;
+  });
+  afterAll(async () => { await withUrl.close(); });
+
+  it('the url Part names the same read, which answers the caller and refuses tenant B and no credential', async () => {
+    const d2 = await (await fetch(`${U}/.well-known/openwop`, { headers: { 'OpenWOP-Version': '2.0' } })).json() as any;
+    if (!d2.fixtures.includes('conformance-artifact-emit') || !corpusHasParts(withUrl.host)) return; // the installed contract predates RFC 0205
+    const V = { ...H, 'OpenWOP-Version': '2.0' };
+    const c = await fetch(`${U}/runs`, { method: 'POST', headers: V, body: JSON.stringify({ workflowId: 'conformance-artifact-emit' }) });
+    expect(c.status).toBe(201);
+    const runId = ((await c.json()) as any).runId as string;
+    let artifactId: string | undefined;
+    for (let i = 0; i < 80 && artifactId === undefined; i++) {
+      const p = await (await fetch(`${U}/runs/${encodeURIComponent(runId)}/events/poll`, { headers: V })).json() as any;
+      artifactId = p.events.find((e: any) => e.type === 'artifact.created')?.payload.artifactId;
+      if (artifactId === undefined) await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(artifactId).toBeDefined();
+    const read = await fetch(`${U}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId!)}`, { headers: { ...V, Accept: 'application/a2a+json' } });
+    expect(read.status).toBe(200);
+    const url = ((await read.json()) as any).parts.map((p: any) => p.url).find((u: unknown) => typeof u === 'string') as string;
+    expect(url).toBe(`${U}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId!)}`);
+    expect((await fetch(url, { headers: V })).status).toBe(200);
+    expect([401, 403, 404]).toContain((await fetch(url, { headers: { Authorization: `Bearer ${KB}`, 'OpenWOP-Version': '2.0' }, redirect: 'manual' })).status);
+    expect([401, 403, 404]).toContain((await fetch(url, { headers: { 'OpenWOP-Version': '2.0' }, redirect: 'manual' })).status);
+  });
+});
