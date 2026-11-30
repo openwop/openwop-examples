@@ -26,12 +26,17 @@
  * `mcp.session.id` (2026-07-28 is stateless) and never the opt-in content
  * attributes `gen_ai.tool.call.arguments` / `.result`.
  *
+ * RFC 0207: an inbound A2A request that carried a valid trace context (a2a-server.ts
+ * `a2a-exchange`) is a SERVER span named for its method, a child of the span it
+ * adopted, so the adopted trace is observable while the run it started still runs.
+ *
  * Off unless the operator sets the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or
  * `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`). Discovery advertises `telemetry` only
  * then, because the family's presence is the claim that the host exports.
  */
 import { createHash } from 'node:crypto';
 import type { AppendedEvent, Host } from './host.js';
+import type { A2aExchange } from './a2a-server.js';
 import type { McpExchange } from './mcp-client.js';
 import { parseTraceparent, runTraceContext } from './trace-context.js';
 
@@ -183,11 +188,28 @@ export function startTelemetry(host: Host): () => Promise<void> {
       status: { code: ex.ok ? 1 : 2 },
     });
   };
+  const onA2a = (ex: A2aExchange): void => {
+    const tp = parseTraceparent(ex.traceparent);
+    if (tp === null) return;
+    push({
+      traceId: tp.traceId,
+      spanId: hex(`openwop.a2a:${ex.traceparent}:${ex.method}:${ex.startedAt}`, 8),
+      parentSpanId: ex.traceparent.trim().split('-')[2]!,
+      name: `a2a ${ex.method}`,
+      kind: 2,
+      startTimeUnixNano: nanos(ex.startedAt),
+      endTimeUnixNano: nanos(ex.endedAt),
+      attributes: attrs({ 'rpc.system': 'jsonrpc', 'rpc.method': ex.method }),
+      status: { code: ex.ok ? 1 : 2 },
+    });
+  };
   host.bus.on('event', onEvent);
   host.bus.on('mcp-exchange', onMcp);
+  host.bus.on('a2a-exchange', onA2a);
   return async () => {
     host.bus.off('event', onEvent);
     host.bus.off('mcp-exchange', onMcp);
+    host.bus.off('a2a-exchange', onA2a);
     if (timer) { clearTimeout(timer); flush(); }
     await Promise.all([...inflight]);
   };

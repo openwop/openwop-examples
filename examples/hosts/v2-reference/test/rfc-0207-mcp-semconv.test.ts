@@ -5,7 +5,10 @@
  *   - a run's outbound tools/call exports one CLIENT span with the mcp.* /
  *     gen_ai.* attributes and both version stamps;
  *   - it carries no mcp.session.id and no tool arguments or result;
- *   - without the option no mcp.* span is exported.
+ *   - without the option no mcp.* span is exported;
+ *   - an inbound A2A SendMessage exports its SERVER span on the trace named in
+ *     Message.metadata.openwop.traceparent, not the transport header's, while
+ *     the task it started still waits for input.
  */
 import { createServer, type Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -81,5 +84,23 @@ describe('RFC 0207 §D.12 — OPENWOP_OTEL_MCP_SEMCONV', () => {
 
   it('exports no mcp.* span without the option', async () => {
     expect(await mcpSpans(off)).toEqual([]);
+  });
+});
+
+describe('RFC 0207 — the inbound A2A server span', () => {
+  const tp = (): { traceId: string; header: string } => { const t = randomUUID().replace(/-/g, ''); return { traceId: t, header: `00-${t}-${randomUUID().replace(/-/g, '').slice(0, 16)}-01` }; };
+  it('is on the metadata trace, not the header trace', async () => {
+    const T = tp(); const Hd = tp();
+    const r = await fetch(`http://127.0.0.1:${off.port}/a2a/jsonrpc`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${K}`, 'Content-Type': 'application/json', 'A2A-Version': '1.0', traceparent: Hd.header },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'SendMessage', params: { message: { messageId: `m-${randomUUID()}`, role: 'ROLE_USER', parts: [{ text: 'hi' }], metadata: { openwop: { traceparent: T.header } } } } }),
+    });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as any).result?.task?.status?.state).toBe('TASK_STATE_INPUT_REQUIRED');
+    for (let i = 0; i < 60 && !spans.some((s) => (s as any).traceId === T.traceId); i++) await new Promise((ok) => setTimeout(ok, 50));
+    const onT = spans.filter((s) => (s as any).traceId === T.traceId);
+    expect(onT.map((s) => s.name)).toContain('a2a SendMessage');
+    expect(spans.filter((s) => (s as any).traceId === Hd.traceId)).toEqual([]);
   });
 });
