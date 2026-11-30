@@ -68,6 +68,13 @@ export const ENGINE_VERSION = 1;
 export const EVENT_LOG_SCHEMA_VERSION = 3;
 export const EVENT_SCHEMA_VERSION = 1;
 export const MIN_CLIENT_VERSION = '1.0';
+
+/** `none` drops the floor; anything else must be `<major>.<minor>`, or the host refuses to start. */
+function parseMinClientVersion(v: string): string | null {
+  if (v.trim() === 'none') return null;
+  if (!/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(v.trim())) throw new Error(`OPENWOP_MIN_CLIENT_VERSION must be <major>.<minor> or none (got ${JSON.stringify(v)})`);
+  return v.trim();
+}
 export const SEAMS_PROFILE_ID = 'openwop-conformance-seams-v2';
 export const SEAMS_PREFIX = '/conformance/seams';
 export const HOST_NAME = 'openwop-host-v2-reference';
@@ -176,6 +183,23 @@ export interface HostConfig {
    * connectUrl MUST be https, so `oauth.credentialInterrupt` is advertised only when this is https.
    */
   readonly publicBaseUrl: string | null;
+  /**
+   * RFC 0219 — the advertised `minClientVersion` floor, or null for none (`OPENWOP_MIN_CLIENT_VERSION=none`).
+   * With no floor the host refuses no `OpenWOP-Client-Version`, which is what `0219.no-floor-no-refusal` measures.
+   */
+  readonly minClientVersion: string | null;
+  /**
+   * RFC 0205 §A.3 — an `application/a2a+json` artifact read also carries a `url`
+   * Part naming the same authenticated, tenant-scoped read (`OPENWOP_ARTIFACT_URL_PART=1`).
+   * Off by default: the `data` Part alone has no url to outlive the caller's authorization.
+   */
+  readonly artifactUrlPart: boolean;
+  /**
+   * RFC 0207 §D.12 — project each outbound MCP request of a run onto the OTel MCP
+   * semantic conventions as an exported span, stamped with the mapping version and
+   * the upstream commit it follows (`OPENWOP_OTEL_MCP_SEMCONV=1`; needs OTLP export).
+   */
+  readonly otelMcpSemconv: boolean;
   /** RFC 0199 — advertise and honour `oauth.credentialInterrupt` (default on when publicBaseUrl is https). */
   readonly oauthCredentialInterrupt: boolean;
   /** An operator relaxation of the egress guard for the OAuth client's own requests (token, metadata, PRM) — recorded as host.relaxations[] when a bundle is cut under it. */
@@ -194,6 +218,12 @@ export interface HostConfig {
    * intended value, exactly as the `saml` lane trusts `urn:openwop:conformance:idp`.
    */
   readonly oidcIssuerUrl: string | null;
+  /**
+   * RFC 0200 §A.4 — `OPENWOP_AUTH_OIDC_ONLY=1` advertises the `oidc` lane alone and
+   * refuses every other credential, so the MCP mount REQUIRES OAuth-lane authentication
+   * (the premise of `0200.mcp-mount-prm`). It needs `OPENWOP_OIDC_ISSUER_URL`.
+   */
+  readonly oidcOnly: boolean;
   /** RFC 0200 §D — the audience an ID token's `aud` MUST equal to be admissible on the `oidc` lane. */
   readonly oidcAudience: string;
   /** RFC 0200 §B — an api-key credential holding only `lowScopeScopes`, so the insufficient_scope challenge has a caller that can provoke it. */
@@ -244,7 +274,7 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
   }
   const build = /^(commit|image-digest|artifact-sha256):(.+)$/.exec(env('OPENWOP_HOST_BUILD', 'commit:dev'));
   const validate = env('OPENWOP_DEV_VALIDATE', process.env['NODE_ENV'] === 'production' ? 'off' : 'warn');
-  return {
+  const cfg: HostConfig = {
     host: env('OPENWOP_HOST', '127.0.0.1'),
     port: envInt('OPENWOP_PORT', 3838),
     apiKey: env('OPENWOP_API_KEY', 'openwop-v2-dev-key'),
@@ -284,11 +314,15 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     a2aPush: envBool('OPENWOP_A2A_PUSH', false),
     mcpStateSecret: env('OPENWOP_MCP_STATE_SECRET', randomBytes(32).toString('hex')),
     publicBaseUrl: process.env['OPENWOP_PUBLIC_BASE_URL']?.trim() || null,
+    minClientVersion: parseMinClientVersion(env('OPENWOP_MIN_CLIENT_VERSION', MIN_CLIENT_VERSION)),
+    artifactUrlPart: envBool('OPENWOP_ARTIFACT_URL_PART', false),
+    otelMcpSemconv: envBool('OPENWOP_OTEL_MCP_SEMCONV', false),
     oauthCredentialInterrupt: envBool('OPENWOP_OAUTH_CREDENTIAL_INTERRUPT', true),
     oauthAllowPrivate: envBool('OPENWOP_OAUTH_ALLOW_PRIVATE', false),
     agentCardSecret: env('OPENWOP_AGENT_CARD_SECRET', 'v2-reference-agent-card-routing-dev-secret'),
     mcpServers: parseMcpServers(env('OPENWOP_MCP_SERVERS', '')),
     oidcIssuerUrl: process.env['OPENWOP_OIDC_ISSUER_URL']?.trim().replace(/\/$/, '') || null,
+    oidcOnly: envBool('OPENWOP_AUTH_OIDC_ONLY', false),
     oidcAudience: env('OPENWOP_OIDC_AUDIENCE', HOST_ID),
     lowScopeApiKey: process.env['OPENWOP_LOW_SCOPE_API_KEY']?.trim() || null,
     lowScopeScopes: env('OPENWOP_LOW_SCOPE_SCOPES', 'runs:read').split(',').map((x) => x.trim()).filter((x) => x.length > 0),
@@ -297,4 +331,6 @@ export function loadConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     auditCheckpointSeconds: Math.max(1, envInt('OPENWOP_AUDIT_CHECKPOINT_SECONDS', 300)),
     ...overrides,
   };
+  if (cfg.oidcOnly && cfg.oidcIssuerUrl === null) throw new Error('OPENWOP_AUTH_OIDC_ONLY needs OPENWOP_OIDC_ISSUER_URL: an oidc-only host with no issuer admits no credential');
+  return cfg;
 }

@@ -494,14 +494,35 @@ async function jsonRpcHandler(ctx: Ctx): Promise<Reply> {
     const message = isObject(params['message']) ? params['message'] : {};
     const openwop = isObject(message['metadata']) && isObject(message['metadata']['openwop']) ? message['metadata']['openwop'] : null;
     const trace = inboundTraceContext(openwop, (n) => ctx.header(n));
-    const result = await dispatch(ctx.host, subject, parsed['method'], params, ctx.baseUrl, trace);
-    return { status: 200, body: { jsonrpc: '2.0', id, result }, headers: { 'A2A-Version': A2A_VERSION } };
+    const startedAt = new Date().toISOString();
+    let ok = false;
+    try {
+      const result = await dispatch(ctx.host, subject, parsed['method'], params, ctx.baseUrl, trace);
+      ok = true;
+      return { status: 200, body: { jsonrpc: '2.0', id, result }, headers: { 'A2A-Version': A2A_VERSION } };
+    } finally {
+      // telemetry.ts exports this as the SERVER span of the request, on the trace it adopted:
+      // the run it starts may still be running when the caller looks for that trace.
+      if (trace !== null) {
+        const ex: A2aExchange = { method: String(parsed['method']), traceparent: trace.traceparent, startedAt, endedAt: new Date().toISOString(), ok };
+        ctx.host.bus.emit('a2a-exchange', ex);
+      }
+    }
   } catch (e) {
     if (e instanceof RpcError) return rpcError(id, e.code, e.message, e.metadata);
     if (e instanceof HostError) { const r = fromHostError(e); return rpcError(id, r.code, r.message); }
     process.stderr.write(`[a2a] ${String((e as Error)?.stack ?? e)}\n`);
     return rpcError(id, A2A_ERR.INTERNAL, 'the host failed to serve the request');
   }
+}
+
+/** One inbound A2A JSON-RPC request that carried a valid trace context (RFC 0207). A method and an outcome: never the message. */
+export interface A2aExchange {
+  readonly method: string;
+  readonly traceparent: string;
+  readonly startedAt: string;
+  readonly endedAt: string;
+  readonly ok: boolean;
 }
 
 export function a2aServerRoutes(): Route[] {

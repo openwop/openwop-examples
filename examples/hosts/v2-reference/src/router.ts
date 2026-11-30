@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { MIN_CLIENT_VERSION, SERVED_VERSIONS, V1_RETIRED, V1_VERSION, V2_VERSION } from './config.js';
+import { SERVED_VERSIONS, V1_RETIRED, V1_VERSION, V2_VERSION } from './config.js';
 import { HostError, err } from './errors.js';
 import { authenticate, bearerOf } from './identity.js';
 import { IDEMPOTENCY_KEY, unprojectBoundId } from './ids.js';
@@ -260,7 +260,8 @@ export class Router {
         // RFC 0219: `<major>.<minor>[.<patch>]`, compared on major.minor only. A
         // malformed value is treated as if the header were absent — never refused.
         const m = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?$/.exec(client.trim());
-        if (m && versionLt(`${m[1]}.${m[2]}`, MIN_CLIENT_VERSION)) throw err('client_version_unsupported', `the client announced ${client.trim()}, below minClientVersion ${MIN_CLIENT_VERSION}`, { minClientVersion: MIN_CLIENT_VERSION });
+        const floor = this.host.config.minClientVersion;
+        if (m && floor !== null && versionLt(`${m[1]}.${m[2]}`, floor)) throw err('client_version_unsupported', `the client announced ${client.trim()}, below minClientVersion ${floor}`, { minClientVersion: floor });
       }
       const bucketKey = (req.headers['authorization'] as string | undefined) ?? req.socket.remoteAddress ?? 'anon';
       const taken = this.bucketFor(bucketKey).take();
